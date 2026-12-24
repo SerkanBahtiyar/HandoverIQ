@@ -5,6 +5,7 @@ from random import Random
 from app.models.base_station import BaseStation
 from app.models.mobile_device import MobileDevice
 from app.engines.network.optimization_cost import OptimizationCost
+from app.engines.network.assignment_capacity import AssignmentCapacity
 
 
 class SimulatedAnnealingOptimizer:
@@ -63,18 +64,11 @@ class SimulatedAnnealingOptimizer:
         assignments: dict[str, str]
     ) -> dict[str, int]:
 
-        counts = {
-            station.id: station.active_users
-            for station in stations
-        }
-
-        for device in devices:
-            counts[device.connected_station_id] -= 1
-
-        for station_id in assignments.values():
-            counts[station_id] += 1
-
-        return counts
+        return AssignmentCapacity.calculate_user_counts(
+            stations=stations,
+            devices=devices,
+            assignments=assignments
+        )
 
     def calculate_cost(
         self,
@@ -206,10 +200,9 @@ class SimulatedAnnealingOptimizer:
             current_assignments
         )
 
-        if any(
-            current_counts[station.id] > station.max_capacity
-            or current_counts[station.id] < 0
-            for station in stations
+        if not AssignmentCapacity.is_capacity_valid(
+            stations,
+            current_counts
         ):
             raise ValueError(
                 "Initial assignment violates capacity constraints."
@@ -262,10 +255,9 @@ class SimulatedAnnealingOptimizer:
                     candidate_assignments
                 )
 
-                if any(
-                    candidate_counts[station.id] > station.max_capacity
-                    or candidate_counts[station.id] < 0
-                    for station in stations
+                if not AssignmentCapacity.is_capacity_valid(
+                    stations,
+                    candidate_counts
                 ):
                     rejected_moves += 1
                     continue
@@ -329,10 +321,7 @@ class SimulatedAnnealingOptimizer:
         return {
             "assignments": assignment_results,
             "before": {
-                "user_counts": {
-                    station.id: station.active_users
-                    for station in stations
-                },
+                "user_counts": current_counts,
                 "cost": before_details
             },
             "after": {

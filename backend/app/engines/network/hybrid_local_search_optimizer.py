@@ -2,6 +2,7 @@
 import math
 
 from app.engines.network.optimization_cost import OptimizationCost
+from app.engines.network.assignment_capacity import AssignmentCapacity
 
 
 class HybridLocalSearchOptimizer:
@@ -22,17 +23,17 @@ class HybridLocalSearchOptimizer:
         self.max_iterations = max_iterations
         self.cost_function = cost_function or OptimizationCost()
 
-    def calculate_user_counts(self, assignments, station_ids):
-
-        counts = {
-            station_id: 0
-            for station_id in station_ids
-        }
-
-        for station_id in assignments.values():
-            counts[station_id] += 1
-
-        return counts
+    def calculate_user_counts(
+        self,
+        devices,
+        stations,
+        assignments
+    ):
+        return AssignmentCapacity.calculate_user_counts(
+            stations=stations,
+            devices=devices,
+            assignments=assignments
+        )
 
     def calculate_cost(
         self,
@@ -42,11 +43,10 @@ class HybridLocalSearchOptimizer:
         signal_values
     ):
 
-        station_ids = [station.id for station in stations]
-
         user_counts = self.calculate_user_counts(
-            assignments,
-            station_ids
+            devices,
+            stations,
+            assignments
         )
 
         rsrp_values = [
@@ -137,21 +137,18 @@ class HybridLocalSearchOptimizer:
             assignments[device.id] = current_station
 
         user_counts = self.calculate_user_counts(
-            assignments,
-            station_ids
+            devices,
+            stations,
+            assignments
         )
 
-        for station in stations:
-
-            if station.active_users != user_counts[station.id]:
-                raise ValueError(
-                    f"Active user count mismatch for {station.id}."
-                )
-
-            if user_counts[station.id] > station.max_capacity:
-                raise ValueError(
-                    f"Station {station.id} exceeds capacity."
-                )
+        if not AssignmentCapacity.is_capacity_valid(
+            stations=stations,
+            user_counts=user_counts
+        ):
+            raise ValueError(
+                "Initial assignment violates station capacity."
+            )
 
         return assignments
 
@@ -175,11 +172,6 @@ class HybridLocalSearchOptimizer:
         best_cost = current_cost
         evaluated_moves = 0
 
-        current_counts = self.calculate_user_counts(
-            assignments,
-            station_ids
-        )
-
         for device in devices:
 
             device_id = device.id
@@ -200,14 +192,20 @@ class HybridLocalSearchOptimizer:
                 if target_signal < self.minimum_signal_dbm:
                     continue
 
-                if (
-                    current_counts[target_station]
-                    >= station_map[target_station].max_capacity
-                ):
-                    continue
-
                 candidate = assignments.copy()
                 candidate[device_id] = target_station
+
+                candidate_counts = self.calculate_user_counts(
+                    devices,
+                    stations,
+                    candidate
+                )
+
+                if not AssignmentCapacity.is_capacity_valid(
+                    stations=stations,
+                    user_counts=candidate_counts
+                ):
+                    continue
 
                 evaluated_moves += 1
 
@@ -271,6 +269,18 @@ class HybridLocalSearchOptimizer:
 
                 candidate[first_id] = second_station
                 candidate[second_id] = first_station
+
+                candidate_counts = self.calculate_user_counts(
+                    devices,
+                    stations,
+                    candidate
+                )
+
+                if not AssignmentCapacity.is_capacity_valid(
+                    stations=stations,
+                    user_counts=candidate_counts
+                ):
+                    continue
 
                 evaluated_swaps += 1
 
@@ -367,8 +377,9 @@ class HybridLocalSearchOptimizer:
             accepted_swaps += 1
 
         final_counts = self.calculate_user_counts(
-            assignments,
-            [station.id for station in stations]
+            devices,
+            stations,
+            assignments
         )
 
         final_cost, final_details = self.calculate_cost(
@@ -398,8 +409,9 @@ class HybridLocalSearchOptimizer:
             "assignments": results,
             "before": {
                 "user_counts": self.calculate_user_counts(
-                    initial_assignments,
-                    [station.id for station in stations]
+                    devices,
+                    stations,
+                    initial_assignments
                 ),
                 "cost": initial_details
             },

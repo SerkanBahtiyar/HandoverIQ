@@ -2,6 +2,7 @@
 import math
 
 from app.engines.network.optimization_cost import OptimizationCost
+from app.engines.network.assignment_capacity import AssignmentCapacity
 
 
 class SwapLocalSearchOptimizer:
@@ -22,21 +23,30 @@ class SwapLocalSearchOptimizer:
         self.max_iterations = max_iterations
         self.cost_function = cost_function or OptimizationCost()
 
-    def calculate_user_counts(self, assignments, station_ids):
-        counts = {station_id: 0 for station_id in station_ids}
+    def calculate_user_counts(
+        self,
+        devices,
+        stations,
+        assignments
+    ):
+        return AssignmentCapacity.calculate_user_counts(
+            stations=stations,
+            devices=devices,
+            assignments=assignments
+        )
 
-        for station_id in assignments.values():
-            counts[station_id] += 1
-
-        return counts
-
-    def calculate_cost(self, devices, stations, assignments, signal_values):
-
-        station_ids = [station.id for station in stations]
+    def calculate_cost(
+        self,
+        devices,
+        stations,
+        assignments,
+        signal_values
+    ):
 
         user_counts = self.calculate_user_counts(
-            assignments,
-            station_ids
+            devices,
+            stations,
+            assignments
         )
 
         rsrp_values = [
@@ -124,21 +134,18 @@ class SwapLocalSearchOptimizer:
             assignments[device.id] = current_station
 
         initial_counts = self.calculate_user_counts(
-            assignments,
-            station_ids
+            devices,
+            stations,
+            assignments
         )
 
-        for station in stations:
-
-            if station.active_users != initial_counts[station.id]:
-                raise ValueError(
-                    f"Active user count mismatch for {station.id}."
-                )
-
-            if initial_counts[station.id] > station.max_capacity:
-                raise ValueError(
-                    f"Station {station.id} exceeds capacity."
-                )
+        if not AssignmentCapacity.is_capacity_valid(
+            stations=stations,
+            user_counts=initial_counts
+        ):
+            raise ValueError(
+                "Initial assignment violates station capacity."
+            )
 
         initial_cost, initial_details = self.calculate_cost(
             devices,
@@ -199,6 +206,18 @@ class SwapLocalSearchOptimizer:
                     candidate[first_id] = second_station
                     candidate[second_id] = first_station
 
+                    candidate_counts = self.calculate_user_counts(
+                        devices,
+                        stations,
+                        candidate
+                    )
+
+                    if not AssignmentCapacity.is_capacity_valid(
+                        stations=stations,
+                        user_counts=candidate_counts
+                    ):
+                        continue
+
                     evaluated_moves += 1
 
                     candidate_cost, _ = self.calculate_cost(
@@ -221,8 +240,9 @@ class SwapLocalSearchOptimizer:
             accepted_moves += 1
 
         final_counts = self.calculate_user_counts(
-            best_assignments,
-            station_ids
+            devices,
+            stations,
+            best_assignments
         )
 
         final_cost, final_details = self.calculate_cost(

@@ -4,6 +4,7 @@ from math import isfinite
 from app.models.base_station import BaseStation
 from app.models.mobile_device import MobileDevice
 from app.engines.network.optimization_cost import OptimizationCost
+from app.engines.network.assignment_capacity import AssignmentCapacity
 
 
 class LocalSearchOptimizer:
@@ -38,18 +39,11 @@ class LocalSearchOptimizer:
         assignments: dict[str, str]
     ) -> dict[str, int]:
 
-        counts = {
-            station.id: station.active_users
-            for station in stations
-        }
-
-        for device in devices:
-            counts[device.connected_station_id] -= 1
-
-        for station_id in assignments.values():
-            counts[station_id] += 1
-
-        return counts
+        return AssignmentCapacity.calculate_user_counts(
+            stations=stations,
+            devices=devices,
+            assignments=assignments
+        )
 
     def calculate_cost(
         self,
@@ -126,7 +120,7 @@ class LocalSearchOptimizer:
         for device in devices:
             if device.connected_station_id not in station_map:
                 raise ValueError(
-                    f"Unknown source station for {device.id}."
+                    f"Unknown source station for device {device.id}."
                 )
 
             current_counts[device.connected_station_id] += 1
@@ -176,12 +170,13 @@ class LocalSearchOptimizer:
             assignments
         )
 
-        if any(
-            initial_counts[station.id] > station.max_capacity
-            or initial_counts[station.id] < 0
-            for station in stations
+        if not AssignmentCapacity.is_capacity_valid(
+            stations,
+            initial_counts
         ):
-            raise ValueError("Initial assignment violates capacity constraints.")
+            raise ValueError(
+                "Initial assignment violates capacity constraints."
+            )
 
         before_cost, before_details = self.calculate_cost(
             stations,
@@ -218,10 +213,9 @@ class LocalSearchOptimizer:
                         candidate_assignments
                     )
 
-                    if any(
-                        candidate_counts[station.id] > station.max_capacity
-                        or candidate_counts[station.id] < 0
-                        for station in stations
+                    if not AssignmentCapacity.is_capacity_valid(
+                        stations,
+                        candidate_counts
                     ):
                         continue
 
@@ -271,10 +265,7 @@ class LocalSearchOptimizer:
         return {
             "assignments": assignment_results,
             "before": {
-                "user_counts": {
-                    station.id: station.active_users
-                    for station in stations
-                },
+                "user_counts": initial_counts,
                 "cost": before_details
             },
             "after": {

@@ -4,6 +4,7 @@ from itertools import product
 from app.models.base_station import BaseStation
 from app.models.mobile_device import MobileDevice
 from app.engines.network.optimization_cost import OptimizationCost
+from app.engines.network.assignment_capacity import AssignmentCapacity
 
 
 class MultiUserOptimizer:
@@ -32,20 +33,11 @@ class MultiUserOptimizer:
         assignments: dict[str, str]
     ) -> dict[str, int]:
 
-        counts = {
-            station.id: station.active_users
-            for station in stations
-        }
-
-        # Remove the devices being optimized from their old stations.
-        for device in devices:
-            counts[device.connected_station_id] -= 1
-
-        # Add them to their new assigned stations.
-        for station_id in assignments.values():
-            counts[station_id] += 1
-
-        return counts
+        return AssignmentCapacity.calculate_user_counts(
+            stations=stations,
+            devices=devices,
+            assignments=assignments
+        )
 
     def optimize(
         self,
@@ -123,7 +115,10 @@ class MultiUserOptimizer:
                 if signal is None:
                     continue
 
-                if not isinstance(signal, (int, float)) or not __import__("math").isfinite(signal):
+                if (
+                    not isinstance(signal, (int, float))
+                    or not __import__("math").isfinite(signal)
+                ):
                     raise ValueError(
                         f"Invalid signal value for {device.id} at {station.id}."
                     )
@@ -187,10 +182,9 @@ class MultiUserOptimizer:
             )
 
             # Enforce station capacity constraints.
-            if any(
-                user_counts[station.id] > station.max_capacity
-                or user_counts[station.id] < 0
-                for station in stations
+            if not AssignmentCapacity.is_capacity_valid(
+                stations=stations,
+                user_counts=user_counts
             ):
                 continue
 

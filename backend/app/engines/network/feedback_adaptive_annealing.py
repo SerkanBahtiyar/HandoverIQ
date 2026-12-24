@@ -5,6 +5,7 @@ from random import Random
 from app.models.base_station import BaseStation
 from app.models.mobile_device import MobileDevice
 from app.engines.network.optimization_cost import OptimizationCost
+from app.engines.network.assignment_capacity import AssignmentCapacity
 
 
 class FeedbackAdaptiveAnnealing:
@@ -37,25 +38,33 @@ class FeedbackAdaptiveAnnealing:
             raise ValueError("Minimum temperature must be positive.")
 
         if minimum_temperature >= initial_temperature:
-            raise ValueError("Minimum temperature must be lower than initial temperature.")
+            raise ValueError(
+                "Minimum temperature must be lower than initial temperature."
+            )
 
         if not isfinite(cooling_rate) or not 0 < cooling_rate < 1:
             raise ValueError("Cooling rate must be between 0 and 1.")
 
         if iterations_per_temperature <= 0:
-            raise ValueError("Iterations per temperature must be positive.")
+            raise ValueError(
+                "Iterations per temperature must be positive."
+            )
 
         if (
             not isfinite(target_acceptance_rate)
             or not 0 < target_acceptance_rate < 1
         ):
-            raise ValueError("Target acceptance rate must be between 0 and 1.")
+            raise ValueError(
+                "Target acceptance rate must be between 0 and 1."
+            )
 
         if (
             not isfinite(adaptation_strength)
             or adaptation_strength < 0
         ):
-            raise ValueError("Adaptation strength must be non-negative.")
+            raise ValueError(
+                "Adaptation strength must be non-negative."
+            )
 
         self.minimum_signal_dbm = minimum_signal_dbm
         self.initial_temperature = initial_temperature
@@ -69,18 +78,11 @@ class FeedbackAdaptiveAnnealing:
         self.cost_function = cost_function or OptimizationCost()
 
     def calculate_user_counts(self, stations, devices, assignments):
-        counts = {
-            station.id: station.active_users
-            for station in stations
-        }
-
-        for device in devices:
-            counts[device.connected_station_id] -= 1
-
-        for station_id in assignments.values():
-            counts[station_id] += 1
-
-        return counts
+        return AssignmentCapacity.calculate_user_counts(
+            stations=stations,
+            devices=devices,
+            assignments=assignments
+        )
 
     def calculate_cost(self, stations, devices, assignments, signal_values):
         user_counts = self.calculate_user_counts(
@@ -128,7 +130,9 @@ class FeedbackAdaptiveAnnealing:
 
         for station in stations:
             if station.max_capacity <= 0:
-                raise ValueError(f"Invalid capacity for {station.id}.")
+                raise ValueError(
+                    f"Invalid capacity for {station.id}."
+                )
 
             if station.active_users > station.max_capacity:
                 raise ValueError(
@@ -204,10 +208,9 @@ class FeedbackAdaptiveAnnealing:
             current_assignments
         )
 
-        if any(
-            initial_counts[station.id] < 0
-            or initial_counts[station.id] > station.max_capacity
-            for station in stations
+        if not AssignmentCapacity.is_capacity_valid(
+            stations=stations,
+            user_counts=initial_counts
         ):
             raise ValueError(
                 "Initial assignment violates capacity constraints."
@@ -270,10 +273,9 @@ class FeedbackAdaptiveAnnealing:
                     candidate_assignments
                 )
 
-                if any(
-                    candidate_counts[station.id] < 0
-                    or candidate_counts[station.id] > station.max_capacity
-                    for station in stations
+                if not AssignmentCapacity.is_capacity_valid(
+                    stations=stations,
+                    user_counts=candidate_counts
                 ):
                     rejected_moves += 1
                     continue
