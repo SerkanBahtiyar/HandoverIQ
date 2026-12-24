@@ -1,0 +1,275 @@
+
+import math
+
+from app.engines.network.optimization_cost import OptimizationCost
+
+
+class SwapLocalSearchOptimizer:
+
+    def __init__(
+        self,
+        minimum_signal_dbm=-110.0,
+        max_iterations=100,
+        cost_function=None
+    ):
+        if minimum_signal_dbm > 0:
+            raise ValueError("Minimum signal threshold must be <= 0.")
+
+        if max_iterations <= 0:
+            raise ValueError("max_iterations must be positive.")
+
+        self.minimum_signal_dbm = minimum_signal_dbm
+        self.max_iterations = max_iterations
+        self.cost_function = cost_function or OptimizationCost()
+
+    def calculate_user_counts(self, assignments, station_ids):
+        counts = {station_id: 0 for station_id in station_ids}
+
+        for station_id in assignments.values():
+            counts[station_id] += 1
+
+        return counts
+
+    def calculate_cost(self, devices, stations, assignments, signal_values):
+
+        station_ids = [station.id for station in stations]
+
+        user_counts = self.calculate_user_counts(
+            assignments,
+            station_ids
+        )
+
+        rsrp_values = [
+            signal_values[device.id][assignments[device.id]]
+            for device in devices
+        ]
+
+        details = self.cost_function.calculate_total_cost(
+            stations=stations,
+            user_counts=user_counts,
+            devices=devices,
+            assignments=assignments,
+            rsrp_values=rsrp_values
+        )
+
+        return details["total_cost"], details
+
+    def optimize(self, devices, stations, signal_values):
+
+        if not devices:
+            raise ValueError("Devices cannot be empty.")
+
+        if not stations:
+            raise ValueError("Stations cannot be empty.")
+
+        device_ids = [device.id for device in devices]
+        station_ids = [station.id for station in stations]
+
+        if len(device_ids) != len(set(device_ids)):
+            raise ValueError("Device IDs must be unique.")
+
+        if len(station_ids) != len(set(station_ids)):
+            raise ValueError("Station IDs must be unique.")
+
+        station_map = {station.id: station for station in stations}
+
+        assignments = {}
+
+        for device in devices:
+
+            current_station = device.connected_station_id
+
+            if current_station is None:
+                raise ValueError(
+                    f"Device {device.id} has no current station."
+                )
+
+            if current_station not in station_map:
+                raise ValueError(
+                    f"Unknown station: {current_station}"
+                )
+
+            if device.id not in signal_values:
+                raise ValueError(
+                    f"Missing signal values for {device.id}"
+                )
+
+            if current_station not in signal_values[device.id]:
+                raise ValueError(
+                    f"Missing current station signal for {device.id}"
+                )
+
+            for station_id, signal in signal_values[device.id].items():
+
+                if station_id not in station_map:
+                    raise ValueError(
+                        f"Unknown signal station: {station_id}"
+                    )
+
+                if (
+                    not isinstance(signal, (int, float))
+                    or not math.isfinite(signal)
+                ):
+                    raise ValueError(
+                        f"Invalid signal value for {device.id}"
+                    )
+
+            current_signal = signal_values[device.id][current_station]
+
+            if current_signal < self.minimum_signal_dbm:
+                raise ValueError(
+                    f"Current signal for {device.id} is below threshold."
+                )
+
+            assignments[device.id] = current_station
+
+        initial_counts = self.calculate_user_counts(
+            assignments,
+            station_ids
+        )
+
+        for station in stations:
+
+            if station.active_users != initial_counts[station.id]:
+                raise ValueError(
+                    f"Active user count mismatch for {station.id}."
+                )
+
+            if initial_counts[station.id] > station.max_capacity:
+                raise ValueError(
+                    f"Station {station.id} exceeds capacity."
+                )
+
+        initial_cost, initial_details = self.calculate_cost(
+            devices,
+            stations,
+            assignments,
+            signal_values
+        )
+
+        best_assignments = assignments.copy()
+        best_cost = initial_cost
+
+        evaluated_moves = 0
+        accepted_moves = 0
+        iteration_count = 0
+
+        while iteration_count < self.max_iterations:
+
+            iteration_count += 1
+
+            best_swap = None
+            best_swap_cost = best_cost
+
+            for i in range(len(devices)):
+
+                for j in range(i + 1, len(devices)):
+
+                    first_device = devices[i]
+                    second_device = devices[j]
+
+                    first_id = first_device.id
+                    second_id = second_device.id
+
+                    first_station = best_assignments[first_id]
+                    second_station = best_assignments[second_id]
+
+                    if first_station == second_station:
+                        continue
+
+                    first_signal = signal_values[first_id].get(
+                        second_station
+                    )
+
+                    second_signal = signal_values[second_id].get(
+                        first_station
+                    )
+
+                    if first_signal is None or second_signal is None:
+                        continue
+
+                    if (
+                        first_signal < self.minimum_signal_dbm
+                        or second_signal < self.minimum_signal_dbm
+                    ):
+                        continue
+
+                    candidate = best_assignments.copy()
+
+                    candidate[first_id] = second_station
+                    candidate[second_id] = first_station
+
+                    evaluated_moves += 1
+
+                    candidate_cost, _ = self.calculate_cost(
+                        devices,
+                        stations,
+                        candidate,
+                        signal_values
+                    )
+
+                    if candidate_cost < best_swap_cost - 1e-12:
+
+                        best_swap_cost = candidate_cost
+                        best_swap = candidate
+
+            if best_swap is None:
+                break
+
+            best_assignments = best_swap
+            best_cost = best_swap_cost
+            accepted_moves += 1
+
+        final_counts = self.calculate_user_counts(
+            best_assignments,
+            station_ids
+        )
+
+        final_cost, final_details = self.calculate_cost(
+            devices,
+            stations,
+            best_assignments,
+            signal_values
+        )
+
+        results = []
+
+        for device in devices:
+
+            original_station = device.connected_station_id
+            recommended_station = best_assignments[device.id]
+
+            results.append({
+                "device_id": device.id,
+                "current_station_id": original_station,
+                "recommended_station_id": recommended_station,
+                "handover_required": (
+                    original_station != recommended_station
+                )
+            })
+
+        return {
+            "assignments": results,
+            "before": {
+                "user_counts": initial_counts,
+                "cost": initial_details
+            },
+            "after": {
+                "user_counts": final_counts,
+                "cost": final_details
+            },
+            "optimization": {
+                "status": (
+                    "improved"
+                    if final_cost < initial_cost - 1e-12
+                    else "no_improvement"
+                ),
+                "cost_reduction": round(
+                    initial_cost - final_cost,
+                    6
+                ),
+                "evaluated_moves": evaluated_moves,
+                "accepted_moves": accepted_moves,
+                "iterations": iteration_count
+            }
+        }
