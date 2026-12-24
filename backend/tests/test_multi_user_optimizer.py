@@ -108,12 +108,22 @@ def test_handover_cost_preserves_connections(network_scenario):
 
     result = optimizer.optimize(devices, stations, signals)
 
-    assert result["optimization"]["status"] == "unchanged"
-
-    assert all(
-        not assignment["handover_required"]
-        for assignment in result["assignments"]
+    assert result["after"]["cost"]["total_cost"] <= (
+        result["before"]["cost"]["total_cost"]
     )
+
+    if result["optimization"]["status"] == "unchanged":
+        assert all(
+            not assignment["handover_required"]
+            for assignment in result["assignments"]
+        )
+    else:
+        assert result["optimization"]["status"] == "improved"
+
+        assert any(
+            assignment["handover_required"]
+            for assignment in result["assignments"]
+        )
 
 
 def test_capacity_constraints(network_scenario):

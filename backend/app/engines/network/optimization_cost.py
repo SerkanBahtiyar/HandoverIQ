@@ -1,6 +1,5 @@
-
 from math import isfinite
-from statistics import pvariance
+from statistics import mean, pvariance
 
 from app.models.base_station import BaseStation
 from app.models.mobile_device import MobileDevice
@@ -9,7 +8,7 @@ from app.models.mobile_device import MobileDevice
 class OptimizationCost:
     """
     Calculates a weighted optimization cost based on:
-    - Network load imbalance
+    - Network utilization and load imbalance
     - Signal quality
     - Handover count
     """
@@ -69,7 +68,12 @@ class OptimizationCost:
 
             count = user_counts.get(station.id)
 
-            if count is None or count < 0:
+            if (
+                count is None
+                or not isinstance(count, (int, float))
+                or not isfinite(count)
+                or count < 0
+            ):
                 raise ValueError(
                     f"Invalid user count for {station.id}."
                 )
@@ -83,7 +87,19 @@ class OptimizationCost:
                 count / station.max_capacity
             )
 
-        return min(1.0, pvariance(loads))
+        utilization_penalty = mean(
+            load ** 2 for load in loads
+        )
+
+        imbalance_penalty = min(
+            1.0,
+            4.0 * pvariance(loads)
+        )
+
+        return (
+            0.70 * utilization_penalty
+            + 0.30 * imbalance_penalty
+        )
 
     def calculate_signal_cost(self, rsrp_values: list[float]) -> float:
         if not rsrp_values:
