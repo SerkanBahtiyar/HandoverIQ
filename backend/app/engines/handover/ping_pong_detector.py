@@ -13,7 +13,8 @@ class HandoverEvent:
 
 class PingPongDetector:
     """
-    Detects ping-pong handovers within a configurable time window.
+    Detects ping-pong handovers and calculates
+    time-decaying penalties for reverse handovers.
     """
 
     def __init__(self, time_window_ms: float = 3000.0):
@@ -99,6 +100,92 @@ class PingPongDetector:
             for event in self.handover_history[device_id]
             if event.timestamp_ms >= cutoff_time
         ]
+
+    def get_reverse_handover_penalty(
+        self,
+        device_id: str,
+        source_station_id: str,
+        target_station_id: str,
+        current_time_ms: float,
+        max_penalty_db: float,
+        decay_time_ms: float
+    ) -> float:
+        """
+        Calculate an exponentially decaying penalty
+        for an immediate reverse handover.
+
+        The penalty is applied only when the latest
+        handover was target_station_id -> source_station_id.
+        """
+
+        if not device_id:
+            raise ValueError("Device ID cannot be empty.")
+
+        if not source_station_id or not target_station_id:
+            raise ValueError("Station IDs cannot be empty.")
+
+        if source_station_id == target_station_id:
+            raise ValueError(
+                "Source and target stations must differ."
+            )
+
+        if (
+            not math.isfinite(current_time_ms)
+            or current_time_ms < 0
+        ):
+            raise ValueError(
+                "Current time must be a non-negative finite number."
+            )
+
+        if (
+            not math.isfinite(max_penalty_db)
+            or max_penalty_db < 0
+        ):
+            raise ValueError(
+                "Maximum penalty must be finite and non-negative."
+            )
+
+        if (
+            not math.isfinite(decay_time_ms)
+            or decay_time_ms <= 0
+        ):
+            raise ValueError(
+                "Decay time must be positive and finite."
+            )
+
+        history = self.handover_history.get(
+            device_id, []
+        )
+
+        if not history or max_penalty_db == 0:
+            return 0.0
+
+        latest = history[-1]
+
+        is_reverse_handover = (
+            latest.source_station_id == target_station_id
+            and latest.target_station_id == source_station_id
+        )
+
+        if not is_reverse_handover:
+            return 0.0
+
+        elapsed_time_ms = (
+            current_time_ms - latest.timestamp_ms
+        )
+
+        if elapsed_time_ms < 0:
+            raise ValueError(
+                "Current time cannot precede the latest handover."
+            )
+
+        if elapsed_time_ms > self.time_window_ms:
+            return 0.0
+
+        return (
+            max_penalty_db
+            * math.exp(-elapsed_time_ms / decay_time_ms)
+        )
 
     def detect(
         self,

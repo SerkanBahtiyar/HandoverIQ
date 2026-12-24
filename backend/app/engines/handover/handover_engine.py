@@ -65,7 +65,7 @@ class HandoverEngine:
             min_group_samples=min_group_samples
         )
 
-        # Adaptif mod için başlangıç ağırlıklarını ayarla.
+        # Adaptif mod iÃ§in baÅŸlangÄ±Ã§ aÄŸÄ±rlÄ±klarÄ±nÄ± ayarla.
         if self.adaptive_enabled:
             initial_weights = (
                 self.adaptive_controller.calculate_weights(
@@ -226,6 +226,42 @@ class HandoverEngine:
             assigned_rsrp_dbm=decision.target_rsrp_dbm
         )
 
+    def _apply_ping_pong_avoidance(
+        self,
+        device: MobileDevice,
+        source_station: BaseStation,
+        eligible_candidates: list[tuple[BaseStation, float]],
+        source_rsrp_dbm: float
+    ) -> list[tuple[BaseStation, float]]:
+        """
+        Apply an additional hysteresis penalty to reverse handovers.
+        """
+
+        if not self.parameters.ping_pong_avoidance_enabled:
+            return eligible_candidates
+
+        current_time = self.simulation_time_ms.get(device.id, 0.0)
+        filtered_candidates = []
+
+        for station, target_rsrp in eligible_candidates:
+            penalty = self.ping_pong_detector.get_reverse_handover_penalty(
+                device_id=device.id,
+                source_station_id=source_station.id,
+                target_station_id=station.id,
+                current_time_ms=current_time,
+                max_penalty_db=self.parameters.ping_pong_max_penalty_db,
+                decay_time_ms=self.parameters.ping_pong_decay_time_ms
+            )
+
+            signal_difference = target_rsrp - source_rsrp_dbm
+            required_difference = self.parameters.hysteresis_db + penalty
+
+            if signal_difference < required_difference:
+                continue
+
+            filtered_candidates.append((station, target_rsrp))
+
+        return filtered_candidates
     def evaluate(
         self,
         device: MobileDevice,
@@ -251,6 +287,12 @@ class HandoverEngine:
             )
         )
 
+        eligible_candidates = self._apply_ping_pong_avoidance(
+            device=device,
+            source_station=source_station,
+            eligible_candidates=eligible_candidates,
+            source_rsrp_dbm=source_rsrp_dbm
+        )
         if not eligible_candidates:
             self.time_to_trigger.update(
                 device_id=device.id,

@@ -1,5 +1,4 @@
-
-from enum import Enum
+﻿from enum import Enum
 
 from pydantic import BaseModel, Field
 
@@ -89,4 +88,18 @@ class HandoverParameters(BaseModel):
         default=0.3,
         ge=0,
         le=1
+    )
+
+    ping_pong_avoidance_enabled: bool = False
+
+    ping_pong_max_penalty_db: float = Field(
+        default=6.0,
+        ge=0,
+        allow_inf_nan=False
+    )
+
+    ping_pong_decay_time_ms: float = Field(
+        default=1000.0,
+        gt=0,
+        allow_inf_nan=False
     )
