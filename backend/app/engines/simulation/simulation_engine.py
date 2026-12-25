@@ -1,4 +1,5 @@
-﻿from app.engines.network.network_engine import NetworkEngine
+﻿
+from app.engines.network.network_engine import NetworkEngine
 from app.engines.signal.signal_engine import SignalEngine
 from app.engines.mobility.mobility_engine import MobilityEngine
 from app.engines.handover.handover_engine import HandoverEngine
@@ -48,13 +49,20 @@ class SimulationEngine:
             device.y,
         )
 
-        if not candidates:
+        available_candidates = [
+            station
+            for station in candidates
+            if self.network.has_capacity(station.id)
+        ]
+
+        if not available_candidates:
             raise ValueError(
-                f"No base station in coverage for device {device.id}."
+                f"No base station with available capacity in coverage "
+                f"for device {device.id}."
             )
 
         best_station = max(
-            candidates,
+            available_candidates,
             key=lambda station: self._calculate_rsrp(device, station),
         )
 
@@ -116,6 +124,15 @@ class SimulationEngine:
                     decision.model_dump(mode="json")
                 )
 
+            current_station = self.network.get_base_station(
+                device.connected_station_id
+            )
+
+            current_rsrp = self._calculate_rsrp(
+                device,
+                current_station,
+            )
+
             device_results.append({
                 "device_id": device.id,
                 "position": {
@@ -123,7 +140,7 @@ class SimulationEngine:
                     "y": device.y,
                 },
                 "connected_station_id": device.connected_station_id,
-                "rsrp_dbm": source_rsrp,
+                "rsrp_dbm": current_rsrp,
             })
 
         return {
